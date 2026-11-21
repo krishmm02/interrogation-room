@@ -40,18 +40,19 @@ export function InterrogationRoom({ game, suspectId, busy, voiceOn, onToggleVoic
   }
 
   return (
-    <div className="mx-auto grid max-w-6xl gap-6 px-4 py-6 md:grid-cols-[300px_minmax(0,1fr)]" data-testid="interrogation-room">
+    <div className="mx-auto grid max-w-6xl gap-4 px-4 py-4 md:grid-cols-[300px_minmax(0,1fr)] md:gap-6 md:py-6" data-testid="interrogation-room">
       <div className="space-y-4">
         <button type="button" onClick={onBack} className="inline-flex items-center gap-1 text-sm text-muted-foreground hover:text-foreground">
           <ArrowLeft className="h-4 w-4" /> Back to the case board
         </button>
-        <div className="overflow-hidden rounded border border-border bg-card">
+        {/* Compact row on phones so the transcript stays above the fold; tall card from md up. */}
+        <div className="flex overflow-hidden rounded border border-border bg-card md:block">
           <Portrait
             src={game.images[suspectId]}
             alt={suspect.name}
-            className={cn('aspect-[3/4] w-full transition-[filter] duration-700', stress >= 75 && 'contrast-125')}
+            className={cn('aspect-[3/4] w-28 shrink-0 transition-[filter] duration-700 md:w-full', stress >= 75 && 'contrast-125')}
           />
-          <div className="space-y-3 p-4">
+          <div className="min-w-0 flex-1 space-y-3 p-4">
             <div>
               <p className="font-display text-3xl leading-none tracking-wide">{suspect.name}</p>
               <p className="mt-1 text-xs text-muted-foreground">{suspect.age} · {suspect.occupation} · {suspect.demeanor}</p>
@@ -62,7 +63,7 @@ export function InterrogationRoom({ game, suspectId, busy, voiceOn, onToggleVoic
         </div>
       </div>
 
-      <div className="flex min-h-[70vh] flex-col overflow-hidden rounded border border-border bg-card">
+      <div className="flex h-[calc(100vh-15rem)] min-h-[420px] flex-col overflow-hidden md:h-auto md:min-h-[70vh] rounded border border-border bg-card">
         <div className="flex items-center justify-between border-b border-border px-4 py-2.5">
           <p className="font-type text-xs uppercase tracking-[0.25em] text-muted-foreground">
             Interview room 2 · <span className={left <= 2 ? 'text-blood' : 'text-primary'}>{left} questions left</span>

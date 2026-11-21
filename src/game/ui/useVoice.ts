@@ -22,6 +22,7 @@ export function useVoice(token: string | undefined) {
     async (speaker: string, text: string, sig: string): Promise<string | null> => {
       if (!token) return null
       audio.current?.pause()
+      setPlaying(null)
       let url = cache.current.get(sig)
       if (!url) {
         setLoading(sig)

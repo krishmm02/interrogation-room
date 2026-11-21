@@ -23,6 +23,7 @@ Design rules:
 - Keep it PG-13: no gore, no sexual content.
 - "appearance" is a concise visual description for a portrait artist (age, build, clothing, hair, one distinctive feature). No names, no text.
 - "gender" is "male" or "female" (used to pick a voice).
+- Be terse: every string field is at most 35 words, most far fewer. Do not think out loud; write the JSON directly.
 
 Respond with ONLY a JSON object, no prose, matching exactly:
 {

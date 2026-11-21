@@ -172,7 +172,9 @@ const openNewCase: ActionHandler<Env> = ({ userId, params, tools, env }) =>
       model: MODELS.author,
       system: CASE_AUTHOR_SYSTEM,
       messages: [{ role: 'user', content: caseAuthorUserPrompt(setting.prompt, seed) }],
-      maxTokens: 4000,
+      // Headroom in case extended thinking is ever re-enabled upstream (it
+      // used ~3.6k tokens in testing and truncated the JSON at 4000).
+      maxTokens: 8000,
       temperature: 1,
     })
     const n = normalizeCase(parseJsonObject<RawCase>(text))

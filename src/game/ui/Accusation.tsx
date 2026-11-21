@@ -87,7 +87,7 @@ export function VerdictView({ game, onNewCase }: { game: GameState; onNewCase: (
     <div className="mx-auto max-w-4xl px-4 py-10" data-testid="verdict">
       <div className="relative">
         <div className="paper relative overflow-hidden rounded-sm p-6 shadow-2xl sm:p-10">
-          <div className={cn('stamp pointer-events-none absolute right-4 top-6 px-4 py-1 text-4xl sm:right-10 sm:text-6xl', v.correct ? 'text-[#1f5d3a]' : 'text-blood')} data-testid="verdict-stamp">
+          <div className={cn('stamp pointer-events-none absolute right-6 top-12 px-4 py-1 text-4xl sm:right-12 sm:top-14 sm:text-6xl', v.correct ? 'text-[#1f5d3a]' : 'text-blood')} data-testid="verdict-stamp">
             {v.correct ? 'Case closed' : 'Wrong man'}
           </div>
           <p className="font-type text-xs uppercase tracking-[0.3em] opacity-60">Final report · {game.case.title}</p>

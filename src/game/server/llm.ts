@@ -42,6 +42,11 @@ export async function claude(
     system: opts.system,
     messages: opts.messages,
     max_tokens: opts.maxTokens,
+    // Sonnet 5.5 thinks by default; on a 4k budget that consumed ~3.6k tokens
+    // and truncated the case JSON. These are structured-output calls where
+    // latency matters more than deliberation, so turn it off. (Not in the
+    // proxy's published schema, but verified to pass through.)
+    thinking: { type: 'disabled' },
     ...(opts.temperature === undefined ? {} : { temperature: opts.temperature }),
   })
   if (!res.success) {

@@ -68,7 +68,7 @@ describe('normalizeCase', () => {
     id, name: `N${id}`, age: 40, gender, occupation: 'o', relationship: 'r', demeanor: 'd',
     appearance: 'a', alibi: 'al', secret: 's', knowledge: 'k', pressurePoint: 'p', isKiller,
   })
-  const raw = (suspects: unknown[], killerId = 's2') => ({
+  const raw = (suspects: ReturnType<typeof suspect>[], killerId = 's2') => ({
     title: 'Case', briefing: 'b', timeOfDeath: 't', crimeScene: 'c', sceneVisual: 'v',
     victim: { name: 'V', description: 'd', causeOfDeath: 'x' },
     clues: ['1', '2', '3', '4'],
