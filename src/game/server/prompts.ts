@@ -9,7 +9,7 @@
  *    the server (llm.ts) — never trusted as-is.
  */
 
-import type { PrivateSuspect, PublicSuspect, SealedCase } from '../types'
+import type { PrivateSuspect, PublicSuspect, SealedCase } from '../types.js'
 
 export const CASE_AUTHOR_SYSTEM = `You are a master mystery novelist designing a fair-play murder mystery for a detective game.
 The player will interrogate three suspects (played by separate AI actors) and must deduce the killer.

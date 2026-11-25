@@ -3,18 +3,14 @@
  *
  * Every paid integration call (Claude, Gemini, ElevenLabs) happens here, never
  * in the browser: the browser only sends game intents ("ask s2 this
- * question"), and the worker builds the actual prompts. That means a player
- * can't use the owner's credits as a general-purpose LLM / image / TTS proxy.
- * src/integrations.ts additionally closes the generic client proxy for these
- * three integrations.
+ * question"), and the server builds the actual prompts. That means a player
+ * can't use your API keys as a general-purpose LLM / image / TTS proxy.
  *
- * Each action: verify caller (done by action-routes before we run) → open the
- * sealed case token (bound to this caller) → meter spend → call integration →
- * validate/clamp the model output → return only public data.
+ * Each action: open the sealed case token → meter spend (per IP) → call the
+ * provider → validate/clamp the model output → return only public data.
+ * Served by api/actions/[name].ts.
  */
 
-import type { ActionHandler, ActionResult } from 'deepspace/worker'
-import type { Env } from '../../worker'
 import {
   RULES,
   SETTINGS,
@@ -26,8 +22,9 @@ import {
   type PublicSuspect,
   type SealedCase,
   type Verdict,
-} from '../game/types'
-import { claude, clampStr, GameError, MODELS, parseJsonObject } from '../game/server/llm'
+} from '../types.js'
+import { claude, clampStr, GameError, MODELS, parseJsonObject } from './llm.js'
+import { generateImage, generateSpeech } from './media.js'
 import {
   CASE_AUTHOR_SYSTEM,
   caseAuthorUserPrompt,
@@ -36,9 +33,24 @@ import {
   portraitPrompt,
   scenePrompt,
   suspectSystemPrompt,
-} from '../game/server/prompts'
-import { openCase, sealCase, signSpeech, verifySpeech } from '../game/server/seal'
-import { spend } from '../game/server/quota'
+} from './prompts.js'
+import { openCase as openSealed, sealCase, signSpeech, verifySpeech } from './seal.js'
+import { spend } from './quota.js'
+
+export type ActionResult<T> = { success: true; data: T } | { success: false; error: string }
+type ActionHandler = (ctx: { ip: string; params: Record<string, unknown> }) => Promise<ActionResult<unknown>>
+
+/**
+ * There are no accounts, so every token is sealed to the same holder id.
+ * Spend limits are per IP (quota.ts), so binding a token to a person no
+ * longer protects anything.
+ */
+const PLAYER = 'player'
+
+function sealKey(): string | undefined {
+  return process.env.CASE_SEAL_KEY
+}
+const openCase = (token: unknown) => openSealed(sealKey(), token, PLAYER)
 
 const NARRATOR = 'narrator'
 const NARRATOR_VOICE = 'JBFqnCBsd6RMkjVDRZzb' // George — gravelly, British
@@ -157,25 +169,24 @@ function normalizeCase(raw: RawCase): Omit<SealedCase, 'v' | 'caseId' | 'userId'
   }
 }
 
-const openNewCase: ActionHandler<Env> = ({ userId, params, tools, env }) =>
+const openNewCase: ActionHandler = ({ ip, params }) =>
   guarded('openNewCase', async () => {
     const requested = String(params.setting ?? 'random')
     // Only preset settings — free text would be a prompt-injection surface.
     const setting =
       SETTINGS.find((s) => s.id === requested) ?? SETTINGS[Math.floor(Math.random() * SETTINGS.length)]
 
-    const quota = await spend(tools, userId, 'cases')
+    const quota = await spend(ip, 'cases')
     if (!quota.ok) return fail(quota.error)
 
     const seed = crypto.randomUUID().slice(0, 8)
-    const text = await claude(tools, {
+    const text = await claude({
       model: MODELS.author,
       system: CASE_AUTHOR_SYSTEM,
       messages: [{ role: 'user', content: caseAuthorUserPrompt(setting.prompt, seed) }],
       // Headroom in case extended thinking is ever re-enabled upstream (it
       // used ~3.6k tokens in testing and truncated the JSON at 4000).
       maxTokens: 8000,
-      temperature: 1,
     })
     const n = normalizeCase(parseJsonObject<RawCase>(text))
 
@@ -184,24 +195,24 @@ const openNewCase: ActionHandler<Env> = ({ userId, params, tools, env }) =>
     const sealed: SealedCase = {
       v: 1,
       caseId,
-      userId,
+      userId: PLAYER,
       issuedAt: Date.now(),
       public: publicPart,
       sceneVisual: n.sceneVisual,
       suspects: n.suspects,
       solution: n.solution,
     }
-    const token = await sealCase(env.CASE_SEAL_KEY, sealed)
-    const briefingSig = await signSpeech(env.CASE_SEAL_KEY, caseId, NARRATOR, publicPart.briefing)
+    const token = await sealCase(sealKey(), sealed)
+    const briefingSig = await signSpeech(sealKey(), caseId, NARRATOR, publicPart.briefing)
     const publicCase: PublicCase = { ...publicPart, briefingSig }
     return { success: true, data: { token, case: publicCase } }
   })
 
 // ─── Images (Gemini) ────────────────────────────────────────────────────────
 
-const renderImage: ActionHandler<Env> = ({ userId, params, tools, env }) =>
+const renderImage: ActionHandler = ({ ip, params }) =>
   guarded('renderImage', async () => {
-    const opened = await openCase(env.CASE_SEAL_KEY, params.token, userId)
+    const opened = await openCase(params.token)
     if (!opened.ok) return fail(opened.error)
     const sealed = opened.data
     const target = String(params.target ?? '')
@@ -219,21 +230,11 @@ const renderImage: ActionHandler<Env> = ({ userId, params, tools, env }) =>
       aspectRatio = '3:4'
     }
 
-    const quota = await spend(tools, userId, 'images')
+    const quota = await spend(ip, 'images')
     if (!quota.ok) return fail(quota.error)
 
-    const res = await tools.integration<{ base64Images?: string[] }>('gemini/generate-image', {
-      prompt,
-      model: 'gemini-2.5-flash-image',
-      aspectRatio,
-    })
-    if (!res.success) {
-      console.warn(`[renderImage] ${target}: ${res.error}`)
-      return fail('The photographer came back empty-handed.')
-    }
-    const first = res.data?.base64Images?.[0]
-    if (!first) return fail('The photographer came back empty-handed.')
-    const image = first.startsWith('data:') ? first : `data:image/png;base64,${first}`
+    const image = await generateImage(prompt, aspectRatio)
+    if (!image) return fail('The photographer came back empty-handed.')
     return { success: true, data: { target, image } }
   })
 
@@ -251,9 +252,9 @@ function sanitizeHistory(raw: unknown): ChatTurn[] | null {
   return out
 }
 
-const interrogate: ActionHandler<Env> = ({ userId, params, tools, env }) =>
+const interrogate: ActionHandler = ({ ip, params }) =>
   guarded('interrogate', async () => {
-    const opened = await openCase(env.CASE_SEAL_KEY, params.token, userId)
+    const opened = await openCase(params.token)
     if (!opened.ok) return fail(opened.error)
     const sealed = opened.data
 
@@ -273,17 +274,16 @@ const interrogate: ActionHandler<Env> = ({ userId, params, tools, env }) =>
       return fail(`${me.name} has lawyered up. No more questions.`)
     }
 
-    const quota = await spend(tools, userId, 'questions')
+    const quota = await spend(ip, 'questions')
     if (!quota.ok) return fail(quota.error)
 
     // The model sees prior suspect turns as plain dialogue (what it "said").
     const messages: ChatTurn[] = [...history, { role: 'user', content: question }]
-    const text = await claude(tools, {
+    const text = await claude({
       model: MODELS.actor,
       system: suspectSystemPrompt(sealed, me, sheet),
       messages,
       maxTokens: 400,
-      temperature: 0.8,
     })
 
     let parsed: { reply?: unknown; stageDirection?: unknown; stress?: unknown }
@@ -295,7 +295,7 @@ const interrogate: ActionHandler<Env> = ({ userId, params, tools, env }) =>
     }
     const reply = clampStr(parsed.reply, 700, '…')
     const stress = Math.max(0, Math.min(100, Math.round(Number(parsed.stress) || 0)))
-    const sig = await signSpeech(env.CASE_SEAL_KEY, sealed.caseId, suspectId, reply)
+    const sig = await signSpeech(sealKey(), sealed.caseId, suspectId, reply)
 
     const data: InterrogationReply = {
       reply,
@@ -308,39 +308,34 @@ const interrogate: ActionHandler<Env> = ({ userId, params, tools, env }) =>
 
 // ─── Voice (ElevenLabs) ─────────────────────────────────────────────────────
 
-const speak: ActionHandler<Env> = ({ userId, params, tools, env }) =>
+const speak: ActionHandler = ({ ip, params }) =>
   guarded('speak', async () => {
-    const opened = await openCase(env.CASE_SEAL_KEY, params.token, userId)
+    const opened = await openCase(params.token)
     if (!opened.ok) return fail(opened.error)
     const sealed = opened.data
 
     const speaker = String(params.speaker ?? '')
     const text = typeof params.text === 'string' ? params.text : ''
     // Only lines this server produced (signed) can be voiced — not arbitrary text.
-    if (!(await verifySpeech(env.CASE_SEAL_KEY, sealed.caseId, speaker, text, params.sig))) {
+    if (!(await verifySpeech(sealKey(), sealed.caseId, speaker, text, params.sig))) {
       return fail('That line was never spoken in this case.')
     }
     const voiceId =
       speaker === NARRATOR ? NARRATOR_VOICE : sealed.suspects.find((s) => s.id === speaker)?.voiceId
     if (!voiceId) return fail('No such speaker.')
 
-    const quota = await spend(tools, userId, 'speech')
+    const quota = await spend(ip, 'speech')
     if (!quota.ok) return fail(quota.error)
 
-    const res = await tools.integration<{ audioUrl?: string }>('elevenlabs/generate-speech', {
+    const audioUrl = await generateSpeech(
       text,
-      voice_id: voiceId,
-      model_id: 'eleven_flash_v2_5',
-      output_format: 'mp3_44100_64',
-      voice_settings: speaker === NARRATOR
+      voiceId,
+      speaker === NARRATOR
         ? { stability: 0.6, similarity_boost: 0.8, style: 0.3 }
         : { stability: 0.4, similarity_boost: 0.75, style: 0.45 },
-    })
-    if (!res.success || !res.data?.audioUrl) {
-      console.warn(`[speak] ${speaker}: ${res.success ? 'no audio' : res.error}`)
-      return fail('The tape recorder jammed.')
-    }
-    return { success: true, data: { audioUrl: res.data.audioUrl } }
+    )
+    if (!audioUrl) return fail('The tape recorder jammed.')
+    return { success: true, data: { audioUrl } }
   })
 
 // ─── Accusation ─────────────────────────────────────────────────────────────
@@ -353,9 +348,9 @@ function rankFor(score: number, correct: boolean): string {
   return 'Lucky Rookie'
 }
 
-const accuse: ActionHandler<Env> = ({ userId, params, tools, env }) =>
+const accuse: ActionHandler = ({ ip, params }) =>
   guarded('accuse', async () => {
-    const opened = await openCase(env.CASE_SEAL_KEY, params.token, userId)
+    const opened = await openCase(params.token)
     if (!opened.ok) return fail(opened.error)
     const sealed = opened.data
 
@@ -364,7 +359,7 @@ const accuse: ActionHandler<Env> = ({ userId, params, tools, env }) =>
     if (!accused) return fail('Accuse one of the suspects, detective.')
     const reasoning = typeof params.reasoning === 'string' ? params.reasoning.trim().slice(0, RULES.maxReasoningChars) : ''
 
-    const quota = await spend(tools, userId, 'verdicts')
+    const quota = await spend(ip, 'verdicts')
     if (!quota.ok) return fail(quota.error)
 
     // Right/wrong is decided deterministically here — the LLM only grades the reasoning.
@@ -372,12 +367,11 @@ const accuse: ActionHandler<Env> = ({ userId, params, tools, env }) =>
     let score = correct ? 50 : 10
     let critique = correct ? 'You got your man. Next time, show your work.' : 'Wrong suspect. The real killer walks.'
     try {
-      const text = await claude(tools, {
+      const text = await claude({
         model: MODELS.actor,
         system: JUDGE_SYSTEM,
         messages: [{ role: 'user', content: judgeUserPrompt(sealed, accused.name, reasoning || '(no reasoning given)') }],
         maxTokens: 300,
-        temperature: 0.4,
       })
       const j = parseJsonObject<{ score?: unknown; critique?: unknown }>(text)
       score = Math.max(0, Math.min(100, Math.round(Number(j.score) || score)))
@@ -392,7 +386,7 @@ const accuse: ActionHandler<Env> = ({ userId, params, tools, env }) =>
     return { success: true, data }
   })
 
-export const actions: Record<string, ActionHandler<Env>> = {
+export const actions: Record<string, ActionHandler> = {
   openNewCase,
   renderImage,
   interrogate,

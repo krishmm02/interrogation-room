@@ -2,13 +2,12 @@
  * Browser side of the game: calling server actions and keeping the current
  * case in IndexedDB.
  *
- * Why IndexedDB and not a DeepSpace collection: a case is single-player,
+ * Why IndexedDB and not a server database: a case is single-player,
  * short-lived, and mostly ~1 MB generated images. Persisting it server-side
  * would add a database (and storage cost) whose only job is surviving a page
  * refresh. IndexedDB does that locally; the sealed token keeps it cheat-proof.
  */
 
-import { getAuthToken } from 'deepspace'
 import type { PublicCase, Verdict } from './types'
 
 export type ActionOk<T> = { success: true; data: T }
@@ -16,16 +15,11 @@ export type ActionErr = { success: false; error: string }
 
 export async function callAction<T>(name: string, params: Record<string, unknown>): Promise<ActionOk<T> | ActionErr> {
   try {
-    const token = await getAuthToken()
     const res = await fetch(`/api/actions/${name}`, {
       method: 'POST',
-      headers: {
-        'Content-Type': 'application/json',
-        ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      },
+      headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(params),
     })
-    if (res.status === 401) return { success: false, error: 'Your session expired. Sign in again.' }
     const body = (await res.json().catch(() => null)) as ActionOk<T> | ActionErr | null
     if (!body) return { success: false, error: `Server error (${res.status}).` }
     return body

@@ -28,18 +28,17 @@
 
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join, resolve } from 'node:path'
-import { fileURLToPath, pathToFileURL } from 'node:url'
+import { pathToFileURL } from 'node:url'
 import { build as viteBuild, type Plugin, type ResolvedConfig } from 'vite'
 import react from '@vitejs/plugin-react'
 
-const appDir = fileURLToPath(new URL('.', import.meta.url))
 const ENTRY = 'src/prerender-entry.tsx'
 const SHELL_FILE = '_spa.html'
 const ROOT_PLACEHOLDER = '<div id="root"></div>'
 /** src/pages/_app.tsx's root element; React 19 puts hoisted head tags before it. */
 const BODY_ANCHOR = '<div data-testid="app-root"'
 /** Re-entrancy guard: the nested SSR build must not run this plugin again. */
-const PASS_ENV = 'DEEPSPACE_PRERENDER_PASS'
+const PASS_ENV = 'PRERENDER_PASS'
 
 /** What the built src/prerender-entry.tsx exports. */
 interface Entry {
@@ -49,16 +48,14 @@ interface Entry {
 }
 
 /**
- * Public origin every canonical URL and the sitemap hang off. `deepspace
- * deploy` sets DEEPSPACE_SITE_ORIGIN for the build it runs (staging resolves
- * to spacestest.com); a plain `vite build` derives it from wrangler.toml's
- * top-level `name`. src/seo.ts reads it as `__DEEPSPACE_SITE_ORIGIN__` and is
- * the place to override it once a custom domain is attached.
+ * Public origin every canonical URL and the sitemap hang off. Set SITE_ORIGIN
+ * (e.g. a custom domain) to override; on Vercel it falls back to the
+ * project's production domain.
  */
 function siteOrigin(): string {
-  if (process.env.DEEPSPACE_SITE_ORIGIN) return process.env.DEEPSPACE_SITE_ORIGIN
-  const name = /^name\s*=\s*"([^"]+)"/m.exec(readFileSync(join(appDir, 'wrangler.toml'), 'utf8'))?.[1]
-  return name ? `https://${name}.app.space` : 'http://localhost'
+  if (process.env.SITE_ORIGIN) return process.env.SITE_ORIGIN.replace(/\/$/, '')
+  const vercel = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  return vercel ? `https://${vercel}` : 'http://localhost'
 }
 
 export function prerender(): Plugin {
@@ -69,7 +66,7 @@ export function prerender(): Plugin {
     name: 'prerender',
     enforce: 'post',
     config() {
-      return { define: { __DEEPSPACE_SITE_ORIGIN__: JSON.stringify(siteOrigin()) } }
+      return { define: { __SITE_ORIGIN__: JSON.stringify(siteOrigin()) } }
     },
     configResolved(resolved) {
       config = resolved
@@ -148,9 +145,6 @@ export function prerender(): Plugin {
         // <Seo>. A page-level exclusion must also stay out of the sitemap.
         if (noindex) page = withNoindexMeta(page)
         if (!hasNoindexMeta(page)) indexableRoutes.push(route)
-        if (page.includes('__DEEPSPACE_APP_ID__')) {
-          throw new Error(`[prerender] ${route} contains the literal __DEEPSPACE_APP_ID__; the deploy would refuse it.`)
-        }
         const file = join(clientDir, route === '/' ? 'index.html' : `${route.slice(1)}.html`)
         // `/legal/privacy` → legal/privacy.html; writeFileSync does not create the folder.
         mkdirSync(dirname(file), { recursive: true })

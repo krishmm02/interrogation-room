@@ -1,11 +1,10 @@
 /**
- * Thin helpers over the DeepSpace integration proxy (`tools.integration`).
- * No provider API keys live in this app — the platform proxy holds them and
- * bills the app owner's credits (see src/integrations.ts).
+ * Claude calls, made directly with the Anthropic SDK. The key comes from the
+ * ANTHROPIC_API_KEY environment variable (set it in the Vercel project).
  */
 
-import type { ActionTools } from 'deepspace/worker'
-import type { ChatTurn } from '../types'
+import Anthropic from '@anthropic-ai/sdk'
+import type { ChatTurn } from '../types.js'
 
 /** Case authoring needs coherence; interrogation needs speed. */
 export const MODELS = {
@@ -15,49 +14,56 @@ export const MODELS = {
 
 export class GameError extends Error {}
 
-/** Anthropic Messages-style responses, tolerant of the proxy's envelope. */
-function extractText(data: unknown): string {
-  const d = data as Record<string, unknown> | null
-  if (!d) return ''
-  if (Array.isArray(d.content)) {
-    return (d.content as Array<{ type?: string; text?: string }>)
-      .filter((b) => b.type === 'text' || typeof b.text === 'string')
-      .map((b) => b.text ?? '')
-      .join('')
-  }
-  if (typeof d.text === 'string') return d.text
-  if (typeof d.content === 'string') return d.content
-  const choice = (d.choices as Array<{ message?: { content?: string } }> | undefined)?.[0]
-  if (choice?.message?.content) return choice.message.content
-  if (d.data) return extractText(d.data)
-  return ''
+let client: Anthropic | null = null
+function anthropic(): Anthropic {
+  if (!process.env.ANTHROPIC_API_KEY) throw new Error('ANTHROPIC_API_KEY is not set.')
+  client ??= new Anthropic()
+  return client
 }
 
-export async function claude(
-  tools: ActionTools,
-  opts: { model: string; system: string; messages: ChatTurn[]; maxTokens: number; temperature?: number },
-): Promise<string> {
-  const res = await tools.integration('anthropic/chat-completion', {
-    model: opts.model,
-    system: opts.system,
-    messages: opts.messages,
-    max_tokens: opts.maxTokens,
-    // Sonnet 5.5 thinks by default; on a 4k budget that consumed ~3.6k tokens
-    // and truncated the case JSON. These are structured-output calls where
-    // latency matters more than deliberation, so turn it off. (Not in the
-    // proxy's published schema, but verified to pass through.)
-    thinking: { type: 'disabled' },
-    ...(opts.temperature === undefined ? {} : { temperature: opts.temperature }),
-  })
-  if (!res.success) {
-    console.warn(`[claude] ${opts.model} failed: ${res.error}`)
-    throw new GameError(
-      res.code === 'insufficient_credits'
-        ? 'The precinct is out of funding (owner credits exhausted).'
-        : 'The witness went quiet — the AI call failed. Try again.',
-    )
+/**
+ * Thinking is turned off: these are short structured-output calls where
+ * latency matters more than deliberation (with thinking on, Sonnet spent most
+ * of a 4k budget thinking and truncated the case JSON). Sonnet 5.5 rejects
+ * `disabled` and takes `between_tools` instead; Haiku 5.5 accepts `disabled`
+ * at its default effort. Neither model accepts a non-default temperature.
+ */
+function thinkingOff(model: string) {
+  return model.startsWith('claude-sonnet-5-5') ? { type: 'between_tools' } : { type: 'disabled' }
+}
+
+export async function claude(opts: {
+  model: string
+  system: string
+  messages: ChatTurn[]
+  maxTokens: number
+}): Promise<string> {
+  let response: Anthropic.Message
+  try {
+    response = await anthropic().messages.create({
+      model: opts.model,
+      max_tokens: opts.maxTokens,
+      system: opts.system,
+      messages: opts.messages,
+      // `between_tools` is newer than some SDK type definitions.
+      thinking: thinkingOff(opts.model) as unknown as Anthropic.ThinkingConfigParam,
+    })
+  } catch (err) {
+    if (err instanceof Anthropic.RateLimitError) {
+      throw new GameError('The precinct is swamped. Try again in a minute.')
+    }
+    if (err instanceof Anthropic.APIError) {
+      console.warn(`[claude] ${opts.model} failed: ${err.status} ${err.message}`)
+      throw new GameError('The witness went quiet — the AI call failed. Try again.')
+    }
+    throw err
   }
-  const text = extractText(res.data)
+  if (response.stop_reason === 'refusal') {
+    throw new GameError('The witness refused to talk. Try a different question.')
+  }
+  const text = response.content
+    .map((block) => (block.type === 'text' ? block.text : ''))
+    .join('')
   if (!text) throw new GameError('The AI returned an empty response. Try again.')
   return text
 }

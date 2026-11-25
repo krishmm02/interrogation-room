@@ -18,10 +18,9 @@
  */
 
 
-/** Injected by prerender.ts: `https://<name>.app.space` from wrangler.toml, or
- *  what `deepspace deploy` passes (staging: spacestest.com). Absent in unit
- *  tests, hence the guard. */
-declare const __DEEPSPACE_SITE_ORIGIN__: string | undefined
+/** Injected by prerender.ts from SITE_ORIGIN, or Vercel's production URL.
+ *  Absent in unit tests, hence the guard. */
+declare const __SITE_ORIGIN__: string | undefined
 
 export const seo = {
   title: 'Interrogation Room | AI noir detective game',
@@ -29,7 +28,7 @@ export const seo = {
   /** Public origin for canonical URLs, og:url, and the sitemap — no trailing
    *  slash. Replace with the custom domain once one is attached, e.g.
    *  'https://www.example.com'. */
-  origin: typeof __DEEPSPACE_SITE_ORIGIN__ === 'string' ? __DEEPSPACE_SITE_ORIGIN__ : 'http://localhost',
+  origin: typeof __SITE_ORIGIN__ === 'string' ? __SITE_ORIGIN__ : 'http://localhost',
   /** 1200×630 preview image, root-relative to public/ (e.g. '/og.png'). */
   // ogImage: '/og.png',
   noindex: false,

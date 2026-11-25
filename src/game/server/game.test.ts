@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { openCase, sealCase, signSpeech, verifySpeech, CASE_TTL_MS } from './seal'
-import { __test } from '../../actions/index'
+import { __test } from './actions'
 import type { SealedCase } from '../types'
 
 const KEY = 'test-secret-that-is-long-enough-0123456789abcdef'

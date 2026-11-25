@@ -13,7 +13,7 @@
  * a free text-to-speech endpoint on the owner's credits.
  */
 
-import type { SealedCase } from '../types'
+import type { SealedCase } from '../types.js'
 
 const enc = new TextEncoder()
 const dec = new TextDecoder()
@@ -65,7 +65,7 @@ function deriveKeys(rootSecret: string): Promise<Keys> {
 function requireSecret(secret: string | undefined): string {
   // Fail closed: without the secret there is no safe way to hide the answer.
   if (!secret || secret.length < 32) {
-    throw new Error('CASE_SEAL_KEY is not configured (set it with `deepspace secrets set`).')
+    throw new Error('CASE_SEAL_KEY is not configured (set it in the Vercel project environment variables).')
   }
   return secret
 }

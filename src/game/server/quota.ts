@@ -1,15 +1,15 @@
 /**
- * Per-detective daily spend meter.
+ * Daily spend limits, counted per visitor IP in Upstash Redis.
  *
  * The game itself is stateless (sealed tokens, no case database), but a
- * stateless design can't stop someone replaying the "new case" button in a
- * loop on the owner's credits. So this is the single piece of persisted state:
- * one counter row per user per UTC day in the app's built-in RecordRoom
- * (Durable Object SQLite). The `usage_meter` collection grants no client
- * permissions, so only server actions (RBAC-bypassing `tools`) can touch it.
+ * stateless design can't stop someone clicking "new case" in a loop on your
+ * API keys. So each paid action increments a per-IP, per-UTC-day counter, and
+ * new cases also count against a site-wide daily cap (IPs are cheap to rotate).
+ *
+ * Reads the REST credentials that Vercel's Upstash integration sets
+ * (KV_REST_API_URL / KV_REST_API_TOKEN), or Upstash's own names.
+ * Fails closed: if the counter can't be reached, the action doesn't spend.
  */
-
-import type { ActionTools } from 'deepspace/worker'
 
 export const DAILY_LIMITS = {
   cases: 6,
@@ -23,26 +23,63 @@ export type Meter = keyof typeof DAILY_LIMITS
 
 export type QuotaResult = { ok: true } | { ok: false; error: string }
 
-export async function spend(tools: ActionTools, userId: string, meter: Meter): Promise<QuotaResult> {
+const GLOBAL_DAILY_CASES_DEFAULT = 100
+
+function redisConfig(): { url: string; token: string } | null {
+  const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL
+  const token = process.env.KV_REST_API_TOKEN ?? process.env.UPSTASH_REDIS_REST_TOKEN
+  return url && token ? { url: url.replace(/\/$/, ''), token } : null
+}
+
+/** INCR each key (expiring after two days) and return the new counts. */
+async function increment(keys: string[]): Promise<number[] | null> {
+  const cfg = redisConfig()
+  if (!cfg) {
+    console.warn('[quota] Redis is not configured (KV_REST_API_URL / KV_REST_API_TOKEN).')
+    return null
+  }
+  const commands = keys.flatMap((k) => [
+    ['INCR', k],
+    ['EXPIRE', k, '172800'],
+  ])
+  try {
+    const res = await fetch(`${cfg.url}/pipeline`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(commands),
+    })
+    if (!res.ok) {
+      console.warn(`[quota] Redis ${res.status}`)
+      return null
+    }
+    const results = (await res.json()) as Array<{ result?: unknown; error?: string }>
+    return keys.map((_, i) => Number(results[i * 2]?.result))
+  } catch (err) {
+    console.warn(`[quota] Redis unreachable: ${err instanceof Error ? err.message : String(err)}`)
+    return null
+  }
+}
+
+export async function spend(ip: string, meter: Meter): Promise<QuotaResult> {
   const day = new Date().toISOString().slice(0, 10)
-  const id = `${userId}:${day}`
-  const existing = await tools.get('usage_meter', id)
-  const row = existing.success
-    ? ((existing.data as { record?: { data?: Record<string, unknown> } }).record?.data ?? {})
-    : {}
-  const used = Number(row[meter] ?? 0)
-  if (used >= DAILY_LIMITS[meter]) {
+  const keys = [`ir:${day}:${meter}:${ip}`]
+  if (meter === 'cases') keys.push(`ir:${day}:cases:all`)
+
+  const counts = await increment(keys)
+  if (!counts || counts.some((n) => !Number.isFinite(n))) {
+    return { ok: false, error: 'Could not record usage. Try again in a moment.' }
+  }
+  if (counts[0] > DAILY_LIMITS[meter]) {
     return {
       ok: false,
       error: `Daily limit reached for ${meter} (${DAILY_LIMITS[meter]}/day). The precinct reopens at midnight UTC.`,
     }
   }
-  // create(...) with an explicit id upserts and merges, so this also seeds the row.
-  const write = await tools.create('usage_meter', { userId, day, [meter]: used + 1 }, id)
-  if (!write.success) {
-    // Fail closed: if we can't meter, we don't spend.
-    console.warn(`[quota] write failed for ${meter}: ${write.error}`)
-    return { ok: false, error: 'Could not record usage. Try again in a moment.' }
+  if (meter === 'cases') {
+    const cap = Number(process.env.GLOBAL_DAILY_CASES) || GLOBAL_DAILY_CASES_DEFAULT
+    if (counts[1] > cap) {
+      return { ok: false, error: 'The precinct has closed every case it can for today. Come back after midnight UTC.' }
+    }
   }
   return { ok: true }
 }
