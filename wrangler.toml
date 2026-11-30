@@ -1,5 +1,12 @@
-# Cloudflare Pages config (Vercel ignores this file).
+# Cloudflare Workers config (Vercel ignores this file).
 name = "interrogation-room"
-pages_build_output_dir = "dist/client"
+main = "worker/index.ts"
 compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
+
+[assets]
+directory = "dist/client"
+binding = "ASSETS"
+# A path with no file reaches worker/index.ts, which serves the app shell.
+not_found_handling = "none"
+run_worker_first = ["/api/*"]
