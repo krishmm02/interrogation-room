@@ -1,0 +1,5 @@
+# Cloudflare Pages: client-side routes get the empty app shell, not the
+# prerendered landing page. (Vercel uses vercel.json instead.)
+/play          /_spa  200
+/home          /_spa  200
+/how-it-works  /_spa  200

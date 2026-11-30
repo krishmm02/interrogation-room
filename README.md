@@ -85,6 +85,16 @@ What this gives up, and how I covered it:
 
 Without Redis configured, every paid action refuses to run (it fails closed).
 
+### Deploy on Cloudflare Pages
+
+1. Cloudflare dashboard > **Workers & Pages** > **Create** > **Pages** > **Connect to Git**, and pick this repo.
+2. Build settings: framework preset **None**, build command `npm run build`, output directory `dist/client`. Under **Environment variables**, add `NODE_VERSION` = `22`.
+3. Create a free Redis database at upstash.com and copy its REST URL and token.
+4. In the Pages project, **Settings > Variables and Secrets**, add (as secrets): `ANTHROPIC_API_KEY`, `GEMINI_API_KEY`, `ELEVENLABS_API_KEY`, `CASE_SEAL_KEY`, `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`. Optional: `GLOBAL_DAILY_CASES`, `SITE_ORIGIN`.
+5. Redeploy (Deployments > Retry deployment) so the variables take effect.
+
+`wrangler.toml` turns on `nodejs_compat`; `functions/` holds the Pages Function and `public/_redirects` routes client pages to the app shell.
+
 ### Locally
 
 ```bash

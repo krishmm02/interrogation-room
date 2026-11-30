@@ -1,0 +1,5 @@
+# Cloudflare Pages config (Vercel ignores this file).
+name = "interrogation-room"
+pages_build_output_dir = "dist/client"
+compatibility_date = "2025-09-01"
+compatibility_flags = ["nodejs_compat"]
