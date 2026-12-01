@@ -10,3 +10,7 @@ binding = "ASSETS"
 # A path with no file reaches worker/index.ts, which serves the app shell.
 not_found_handling = "none"
 run_worker_first = ["/api/*"]
+
+# Workers AI, for suspect photos (free daily allowance, no API key).
+[ai]
+binding = "AI"

@@ -1,6 +1,6 @@
 /**
- * /play — the game. Protected: every action spends owner credits, so a
- * signed-in DeepSpace account is required (and metered per user server-side).
+ * /play — the game. Every AI action is capped per visitor IP on the server. A
+ * page refresh restores the case from IndexedDB.
  *
  * State machine: loading saved game → setup → (generating) → board ⇄ room → verdict.
  */
@@ -26,7 +26,7 @@ export default function PlayPage() {
   const [failedImages, setFailedImages] = useState<Set<string>>(new Set())
   const [voiceOn, setVoiceOn] = useState(true)
   const requested = useRef(new Set<string>())
-  const voice = useVoice(game?.token)
+  const voice = useVoice(game?.case)
 
   // Restore the case in progress (survives refresh; see game/client.ts).
   useEffect(() => {

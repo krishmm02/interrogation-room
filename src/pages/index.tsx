@@ -8,8 +8,8 @@ import { Seo } from '../components/Seo'
 import { seo } from '../seo'
 
 const STEPS = [
-  { n: '01', title: 'A fresh case, every time', body: 'Claude writes the victim, three suspects with motives and secrets, the evidence, and exactly one flaw in the killer’s alibi.' },
-  { n: '02', title: 'Faces and voices', body: 'Every suspect gets a mugshot developed by Gemini and a voice of their own from ElevenLabs. They talk back.' },
+  { n: '01', title: 'A fresh case, every time', body: 'AI writes the victim, three suspects with motives and secrets, the evidence, and exactly one flaw in the killer’s alibi.' },
+  { n: '02', title: 'Faces and voices', body: 'Every suspect gets an AI-developed mugshot and a voice of their own. They talk back.' },
   { n: '03', title: 'They lie. Push.', body: 'Each suspect is a separate AI actor that only knows its own secrets. Present evidence, catch contradictions, watch the stress meter climb.' },
   { n: '04', title: 'Make the call', body: 'Name the killer and argue your case. The verdict is final, and the captain grades your reasoning.' },
 ]

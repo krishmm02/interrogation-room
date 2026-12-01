@@ -2,12 +2,13 @@
  * Daily spend limits, counted per visitor IP in Upstash Redis.
  *
  * The game itself is stateless (sealed tokens, no case database), but a
- * stateless design can't stop someone clicking "new case" in a loop on your
- * API keys. So each paid action increments a per-IP, per-UTC-day counter, and
- * new cases also count against a site-wide daily cap (IPs are cheap to rotate).
+ * stateless design can't stop someone clicking "new case" in a loop and
+ * burning through the free AI allowances. So each AI action increments a
+ * per-IP, per-UTC-day counter, and new cases also count against a site-wide
+ * daily cap (IPs are cheap to rotate).
  *
- * Reads the REST credentials that Vercel's Upstash integration sets
- * (KV_REST_API_URL / KV_REST_API_TOKEN), or Upstash's own names.
+ * Reads UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN (or the KV_REST_API_*
+ * names some integrations set).
  * Fails closed: if the counter can't be reached, the action doesn't spend.
  */
 
@@ -15,7 +16,6 @@ export const DAILY_LIMITS = {
   cases: 6,
   questions: 150,
   images: 28,
-  speech: 150,
   verdicts: 10,
 } as const
 
@@ -23,7 +23,7 @@ export type Meter = keyof typeof DAILY_LIMITS
 
 export type QuotaResult = { ok: true } | { ok: false; error: string }
 
-const GLOBAL_DAILY_CASES_DEFAULT = 100
+const GLOBAL_DAILY_CASES_DEFAULT = 50
 
 function redisConfig(): { url: string; token: string } | null {
   const url = process.env.KV_REST_API_URL ?? process.env.UPSTASH_REDIS_REST_URL
@@ -35,7 +35,7 @@ function redisConfig(): { url: string; token: string } | null {
 async function increment(keys: string[]): Promise<number[] | null> {
   const cfg = redisConfig()
   if (!cfg) {
-    console.warn('[quota] Redis is not configured (KV_REST_API_URL / KV_REST_API_TOKEN).')
+    console.warn('[quota] Redis is not configured (UPSTASH_REDIS_REST_URL / UPSTASH_REDIS_REST_TOKEN).')
     return null
   }
   const commands = keys.flatMap((k) => [

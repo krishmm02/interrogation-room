@@ -23,6 +23,8 @@ export type Gender = 'male' | 'female'
 export interface PublicSuspect {
   id: string
   name: string
+  /** Picks a fitting browser voice; not a secret (the mugshot shows it anyway). */
+  gender: Gender
   age: number
   occupation: string
   relationship: string
@@ -41,7 +43,7 @@ export interface PublicCase {
   crimeScene: string
   clues: string[]
   suspects: PublicSuspect[]
-  /** HMAC over the briefing so the narrator can voice it without opening a free TTS endpoint. */
+  /** Stable id for the briefing line (the voice player keys lines by it). */
   briefingSig: string
 }
 
@@ -49,7 +51,6 @@ export interface PublicCase {
 export interface PrivateSuspect {
   id: string
   gender: Gender
-  voiceId: string
   secret: string
   knowledge: string
   pressurePoint: string

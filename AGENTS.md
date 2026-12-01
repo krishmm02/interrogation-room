@@ -1,9 +1,9 @@
 # Interrogation Room: notes for coding agents
 
 - Vite + React SPA in `src/`, file-based routes via generouted in `src/pages/`.
-- The backend is one Vercel function, `api/actions/[name].ts`, which dispatches to `src/game/server/actions.ts`.
-- Server modules under `src/game/server/` and `api/` use `.js` extensions on relative imports (Vercel runs them as Node ESM). Keep that when adding imports there.
-- Secrets and keys are environment variables (see README "Deploy on Vercel"). Never commit them; `.env*` is gitignored.
-- Hosting: Vercel (vercel.json, api/) or Cloudflare Workers (wrangler.toml, worker/index.ts). Both run the same handler.
+- Hosted on a Cloudflare Worker: `worker/index.ts` serves `dist/client` and `POST /api/actions/:name`, which dispatches to `src/game/server/actions.ts`.
+- Text: Gemini REST API (`src/game/server/llm.ts`). Photos: Workers AI FLUX via the `AI` binding (`src/game/server/media.ts`). Voices: browser speech synthesis (`src/game/ui/useVoice.ts`). Everything is on free tiers.
+- Server modules use `.js` extensions on relative imports. Keep that when adding imports there.
+- Secrets are Worker secrets (see README). Never commit them; `.env*` and `.dev.vars` are gitignored.
 - Checks: `npm run type-check`, `npm test`, `npm run build`.
-- Spend limits live in `src/game/server/quota.ts` and fail closed without Redis.
+- Usage limits live in `src/game/server/quota.ts` and fail closed without Redis.

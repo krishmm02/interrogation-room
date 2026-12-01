@@ -76,11 +76,11 @@ describe('normalizeCase', () => {
     solution: { killerId, motive: 'm', method: 'me', keyEvidence: 'k', explanation: 'e' },
   })
 
-  it('accepts a well-formed case and assigns distinct voices', () => {
+  it('accepts a well-formed case and exposes gender for voices', () => {
     const n = __test.normalizeCase(raw([suspect('s1', false), suspect('s2', true), suspect('s3', false, 'female')]))
     expect(n.solution.killerId).toBe('s2')
     expect(n.pub.suspects.map((s) => s.id)).toEqual(['s1', 's2', 's3'])
-    expect(new Set(n.suspects.map((s) => s.voiceId)).size).toBe(3)
+    expect(n.pub.suspects.map((s) => s.gender)).toEqual(['male', 'male', 'female'])
     // Private fields never leak into the public suspect objects.
     expect(JSON.stringify(n.pub)).not.toContain('pressurePoint')
   })

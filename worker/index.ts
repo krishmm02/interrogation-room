@@ -3,13 +3,16 @@
  * [assets] block in wrangler.toml); this script runs only for /api/* and for
  * paths with no matching file. With nodejs_compat and a compatibility date
  * from 2025-04-01 on, process.env is filled from the Worker's variables and
- * secrets, so the shared server code runs unchanged.
+ * secrets. Bindings (like AI) are not, so the AI binding is passed in.
  */
 
-import { POST } from '../api/actions/[name].js'
+import { POST } from '../src/game/server/http.js'
+import { setAiBinding } from '../src/game/server/media.js'
 
 interface Env {
   ASSETS: { fetch(input: Request | string): Promise<Response> }
+  /** Workers AI, used for the photos (no API key). */
+  AI: { run(model: string, input: Record<string, unknown>): Promise<unknown> }
 }
 
 export default {
@@ -18,6 +21,7 @@ export default {
 
     if (url.pathname.startsWith('/api/actions/')) {
       if (request.method !== 'POST') return new Response('Method Not Allowed', { status: 405 })
+      setAiBinding(env.AI)
       // The shared handler reads x-real-ip; Cloudflare's equivalent is cf-connecting-ip.
       const headers = new Headers(request.headers)
       const ip = request.headers.get('cf-connecting-ip')

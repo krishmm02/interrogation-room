@@ -1,13 +1,10 @@
 /**
- * POST /api/actions/:name — the game's only server endpoint (a Vercel
- * function). The body is the action's JSON params; the response is
+ * POST /api/actions/:name — the game's only server endpoint (called from
+ * worker/index.ts). The body is the action's JSON params; the response is
  * { success, data } or { success: false, error }.
  */
 
-import { actions } from '../../src/game/server/actions.js'
-
-// Case generation is one long Claude call; leave it room.
-export const config = { maxDuration: 120 }
+import { actions } from './actions.js'
 
 const MAX_BODY_BYTES = 200_000
 
@@ -18,7 +15,7 @@ function json(body: unknown, status = 200): Response {
   })
 }
 
-/** Vercel sets x-real-ip / x-forwarded-for itself; clients can't spoof them. */
+/** worker/index.ts copies Cloudflare's cf-connecting-ip into x-real-ip. */
 function clientIp(request: Request): string {
   const real = request.headers.get('x-real-ip')
   if (real) return real.trim()

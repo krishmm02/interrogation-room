@@ -1,14 +1,14 @@
 /**
  * Server actions — the game's entire backend.
  *
- * Every paid integration call (Claude, Gemini, ElevenLabs) happens here, never
+ * Every AI call (Gemini text, Workers AI images) happens here, never
  * in the browser: the browser only sends game intents ("ask s2 this
  * question"), and the server builds the actual prompts. That means a player
  * can't use your API keys as a general-purpose LLM / image / TTS proxy.
  *
  * Each action: open the sealed case token → meter spend (per IP) → call the
  * provider → validate/clamp the model output → return only public data.
- * Served by api/actions/[name].ts.
+ * Served by worker/index.ts through ./http.ts.
  */
 
 import {
@@ -23,8 +23,8 @@ import {
   type SealedCase,
   type Verdict,
 } from '../types.js'
-import { claude, clampStr, GameError, MODELS, parseJsonObject } from './llm.js'
-import { generateImage, generateSpeech } from './media.js'
+import { llm, clampStr, GameError, MODELS, parseJsonObject } from './llm.js'
+import { generateImage } from './media.js'
 import {
   CASE_AUTHOR_SYSTEM,
   caseAuthorUserPrompt,
@@ -34,7 +34,7 @@ import {
   scenePrompt,
   suspectSystemPrompt,
 } from './prompts.js'
-import { openCase as openSealed, sealCase, signSpeech, verifySpeech } from './seal.js'
+import { openCase as openSealed, sealCase, signSpeech } from './seal.js'
 import { spend } from './quota.js'
 
 export type ActionResult<T> = { success: true; data: T } | { success: false; error: string }
@@ -53,13 +53,6 @@ function sealKey(): string | undefined {
 const openCase = (token: unknown) => openSealed(sealKey(), token, PLAYER)
 
 const NARRATOR = 'narrator'
-const NARRATOR_VOICE = 'JBFqnCBsd6RMkjVDRZzb' // George — gravelly, British
-
-/** ElevenLabs premade voices, split so each suspect gets a distinct, fitting voice. */
-const VOICES: Record<Gender, string[]> = {
-  male: ['nPczCjzI2devNBz1zQrb', 'N2lVS1w4EtoT3dr4eOWO', 'onwK4e9ZLuTAKqWW03F9', 'pNInz6obpgDQGcFmaJgB', 'IKne3meq5aSn9XLyUdCD'],
-  female: ['21m00Tcm4TlvDq8ikWAM', 'EXAVITQu4vr4xnJritjQ', 'XrExE9yKIg1WjnnlVkGX', 'pFZP5JQG7iQjIQuC4Bku', 'XB0fDUnXU5powFXDhCwa'],
-}
 
 const fail = (error: string): ActionResult<never> => ({ success: false, error })
 
@@ -72,15 +65,6 @@ async function guarded<T>(name: string, fn: () => Promise<ActionResult<T>>): Pro
     console.error(`[action:${name}] ${err instanceof Error ? err.message : String(err)}`)
     return fail('Something went wrong at the precinct. Try again.')
   }
-}
-
-function shuffle<T>(arr: readonly T[]): T[] {
-  const a = [...arr]
-  for (let i = a.length - 1; i > 0; i--) {
-    const j = crypto.getRandomValues(new Uint32Array(1))[0] % (i + 1)
-    ;[a[i], a[j]] = [a[j], a[i]]
-  }
-  return a
 }
 
 // ─── Case generation ────────────────────────────────────────────────────────
@@ -106,7 +90,6 @@ function normalizeCase(raw: RawCase): Omit<SealedCase, 'v' | 'caseId' | 'userId'
 
   const killerId = String(raw.solution?.killerId ?? '')
   const ids = ['s1', 's2', 's3']
-  const voicePools = { male: shuffle(VOICES.male), female: shuffle(VOICES.female) }
 
   const pubSuspects: PublicSuspect[] = []
   const privSuspects: PrivateSuspect[] = []
@@ -117,6 +100,7 @@ function normalizeCase(raw: RawCase): Omit<SealedCase, 'v' | 'caseId' | 'userId'
     pubSuspects.push({
       id,
       name: clampStr(s.name, 60, `Suspect ${i + 1}`),
+      gender,
       age: Math.max(18, Math.min(95, Math.round(Number(s.age) || 40))),
       occupation: clampStr(s.occupation, 80),
       relationship: clampStr(s.relationship, 240),
@@ -127,7 +111,6 @@ function normalizeCase(raw: RawCase): Omit<SealedCase, 'v' | 'caseId' | 'userId'
     privSuspects.push({
       id,
       gender,
-      voiceId: voicePools[gender].pop() ?? NARRATOR_VOICE,
       secret: clampStr(s.secret, 600),
       knowledge: clampStr(s.knowledge, 500),
       pressurePoint: clampStr(s.pressurePoint, 400),
@@ -180,7 +163,7 @@ const openNewCase: ActionHandler = ({ ip, params }) =>
     if (!quota.ok) return fail(quota.error)
 
     const seed = crypto.randomUUID().slice(0, 8)
-    const text = await claude({
+    const text = await llm({
       model: MODELS.author,
       system: CASE_AUTHOR_SYSTEM,
       messages: [{ role: 'user', content: caseAuthorUserPrompt(setting.prompt, seed) }],
@@ -208,7 +191,7 @@ const openNewCase: ActionHandler = ({ ip, params }) =>
     return { success: true, data: { token, case: publicCase } }
   })
 
-// ─── Images (Gemini) ────────────────────────────────────────────────────────
+// ─── Images (Workers AI) ────────────────────────────────────────────────────────
 
 const renderImage: ActionHandler = ({ ip, params }) =>
   guarded('renderImage', async () => {
@@ -219,26 +202,23 @@ const renderImage: ActionHandler = ({ ip, params }) =>
 
     // Prompts are built server-side from the sealed case — the client only picks a target.
     let prompt: string
-    let aspectRatio: string
     if (target === 'scene') {
       prompt = scenePrompt(sealed.public.setting, sealed.sceneVisual)
-      aspectRatio = '16:9'
     } else {
       const suspect = sealed.public.suspects.find((s) => s.id === target)
       if (!suspect) return fail('Unknown image target.')
       prompt = portraitPrompt(sealed.public.setting, suspect)
-      aspectRatio = '3:4'
     }
 
     const quota = await spend(ip, 'images')
     if (!quota.ok) return fail(quota.error)
 
-    const image = await generateImage(prompt, aspectRatio)
+    const image = await generateImage(prompt)
     if (!image) return fail('The photographer came back empty-handed.')
     return { success: true, data: { target, image } }
   })
 
-// ─── Interrogation (Claude as suspect) ──────────────────────────────────────
+// ─── Interrogation (Gemini as suspect) ──────────────────────────────────────
 
 function sanitizeHistory(raw: unknown): ChatTurn[] | null {
   if (!Array.isArray(raw)) return null
@@ -279,7 +259,7 @@ const interrogate: ActionHandler = ({ ip, params }) =>
 
     // The model sees prior suspect turns as plain dialogue (what it "said").
     const messages: ChatTurn[] = [...history, { role: 'user', content: question }]
-    const text = await claude({
+    const text = await llm({
       model: MODELS.actor,
       system: suspectSystemPrompt(sealed, me, sheet),
       messages,
@@ -290,7 +270,7 @@ const interrogate: ActionHandler = ({ ip, params }) =>
     try {
       parsed = parseJsonObject(text)
     } catch {
-      // Haiku occasionally answers in plain prose; that's still a usable line.
+      // The model occasionally answers in plain prose; that's still a usable line.
       parsed = { reply: text, stageDirection: '', stress: 50 }
     }
     const reply = clampStr(parsed.reply, 700, '…')
@@ -304,38 +284,6 @@ const interrogate: ActionHandler = ({ ip, params }) =>
       sig,
     }
     return { success: true, data }
-  })
-
-// ─── Voice (ElevenLabs) ─────────────────────────────────────────────────────
-
-const speak: ActionHandler = ({ ip, params }) =>
-  guarded('speak', async () => {
-    const opened = await openCase(params.token)
-    if (!opened.ok) return fail(opened.error)
-    const sealed = opened.data
-
-    const speaker = String(params.speaker ?? '')
-    const text = typeof params.text === 'string' ? params.text : ''
-    // Only lines this server produced (signed) can be voiced — not arbitrary text.
-    if (!(await verifySpeech(sealKey(), sealed.caseId, speaker, text, params.sig))) {
-      return fail('That line was never spoken in this case.')
-    }
-    const voiceId =
-      speaker === NARRATOR ? NARRATOR_VOICE : sealed.suspects.find((s) => s.id === speaker)?.voiceId
-    if (!voiceId) return fail('No such speaker.')
-
-    const quota = await spend(ip, 'speech')
-    if (!quota.ok) return fail(quota.error)
-
-    const audioUrl = await generateSpeech(
-      text,
-      voiceId,
-      speaker === NARRATOR
-        ? { stability: 0.6, similarity_boost: 0.8, style: 0.3 }
-        : { stability: 0.4, similarity_boost: 0.75, style: 0.45 },
-    )
-    if (!audioUrl) return fail('The tape recorder jammed.')
-    return { success: true, data: { audioUrl } }
   })
 
 // ─── Accusation ─────────────────────────────────────────────────────────────
@@ -367,7 +315,7 @@ const accuse: ActionHandler = ({ ip, params }) =>
     let score = correct ? 50 : 10
     let critique = correct ? 'You got your man. Next time, show your work.' : 'Wrong suspect. The real killer walks.'
     try {
-      const text = await claude({
+      const text = await llm({
         model: MODELS.actor,
         system: JUDGE_SYSTEM,
         messages: [{ role: 'user', content: judgeUserPrompt(sealed, accused.name, reasoning || '(no reasoning given)') }],
@@ -390,7 +338,6 @@ export const actions: Record<string, ActionHandler> = {
   openNewCase,
   renderImage,
   interrogate,
-  speak,
   accuse,
 }
 

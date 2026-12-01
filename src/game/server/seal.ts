@@ -10,7 +10,8 @@
  *
  * The same root secret also derives an HMAC key used to sign text the
  * narrator/suspects are allowed to speak, so the TTS action cannot be used as
- * a free text-to-speech endpoint on the owner's credits.
+ * a free text-to-speech endpoint. (Voices are now browser-side, so the
+ * signature is only used as a stable id for each line.)
  */
 
 import type { SealedCase } from '../types.js'
