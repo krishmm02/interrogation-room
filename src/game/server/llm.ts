@@ -7,10 +7,14 @@
 
 import type { ChatTurn } from '../types.js'
 
-/** Case authoring needs coherence; interrogation needs speed. */
+/**
+ * Both default to Flash-Lite: on the free tier the full Flash models are often
+ * overloaded (503s, or a minute-plus per reply), while Lite answers in seconds.
+ * Set GEMINI_CASE_MODEL=gemini-flash-latest for richer cases if it's reliable.
+ */
 export const MODELS = {
   get author() {
-    return process.env.GEMINI_CASE_MODEL || 'gemini-flash-latest'
+    return process.env.GEMINI_CASE_MODEL || 'gemini-flash-lite-latest'
   },
   get actor() {
     return process.env.GEMINI_SUSPECT_MODEL || 'gemini-flash-lite-latest'
@@ -49,28 +53,49 @@ export async function llm(opts: {
   const key = process.env.GEMINI_API_KEY
   if (!key) throw new Error('GEMINI_API_KEY is not set.')
 
-  const res = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(opts.model)}:generateContent`,
-    {
+  const request = JSON.stringify({
+    systemInstruction: { parts: [{ text: opts.system }] },
+    contents: opts.messages.map((m) => ({
+      role: m.role === 'assistant' ? 'model' : 'user',
+      parts: [{ text: m.content }],
+    })),
+    safetySettings: SAFETY,
+    generationConfig: {
+      responseMimeType: 'application/json',
+      maxOutputTokens: opts.maxTokens + 8000,
+    },
+  })
+  const call = (model: string) =>
+    fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: opts.system }] },
-        contents: opts.messages.map((m) => ({
-          role: m.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: m.content }],
-        })),
-        safetySettings: SAFETY,
-        generationConfig: {
-          responseMimeType: 'application/json',
-          maxOutputTokens: opts.maxTokens + 8000,
-        },
-      }),
-    },
-  )
+      body: request,
+      signal: AbortSignal.timeout(90_000),
+    }).catch((err: unknown) => {
+      // Timeout or network failure: report it like an overloaded model.
+      console.warn(`[gemini] ${model} ${err instanceof Error ? err.message : String(err)}`)
+      return new Response(null, { status: 503 })
+    })
+
+  // Free-tier models are often briefly overloaded (503). Retry once, then fall
+  // back to the lighter model, which has more spare capacity.
+  const overloaded = (r: Response) => r.status === 503 || r.status === 500
+  let res = await call(opts.model)
+  if (overloaded(res)) {
+    await new Promise((r) => setTimeout(r, 1500))
+    res = await call(opts.model)
+  }
+  const fallback = MODELS.actor
+  if ((overloaded(res) || res.status === 429) && fallback !== opts.model) {
+    console.warn(`[gemini] ${opts.model} ${res.status}; falling back to ${fallback}`)
+    res = await call(fallback)
+  }
 
   if (res.status === 429) {
     throw new GameError('The precinct hit its free daily limit with Google. Try again later.')
+  }
+  if (overloaded(res)) {
+    throw new GameError("Google's free AI is busy right now. Try again in a minute.")
   }
   if (!res.ok) {
     console.warn(`[gemini] ${opts.model} ${res.status} ${(await res.text()).slice(0, 300)}`)

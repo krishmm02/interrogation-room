@@ -74,7 +74,7 @@ What this gives up, and how I covered it:
 3. Create a free Redis database at upstash.com and copy its REST URL and token.
 4. Get a free Gemini API key at aistudio.google.com (**Get API key**).
 5. In the Worker, **Settings > Variables and Secrets**, add these as type **Secret**: `GEMINI_API_KEY`, `CASE_SEAL_KEY` (any random 32+ character string), `UPSTASH_REDIS_REST_URL`, `UPSTASH_REDIS_REST_TOKEN`.
-   Optional: `GLOBAL_DAILY_CASES` (site-wide new cases per day, default 50), `GEMINI_CASE_MODEL` / `GEMINI_SUSPECT_MODEL` (defaults `gemini-flash-latest` / `gemini-flash-lite-latest`), `SITE_ORIGIN`.
+   Optional: `GLOBAL_DAILY_CASES` (site-wide new cases per day, default 50), `GEMINI_CASE_MODEL` / `GEMINI_SUSPECT_MODEL` (both default to `gemini-flash-lite-latest`, the model that stays responsive on the free tier), `SITE_ORIGIN`.
 
 Photos need nothing extra: `wrangler.toml` binds Workers AI, which is included in the Workers free plan. Without Redis configured, every AI action refuses to run (it fails closed).
 

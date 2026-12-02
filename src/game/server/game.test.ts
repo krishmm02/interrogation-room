@@ -26,8 +26,10 @@ function fixture(overrides: Partial<SealedCase> = {}): SealedCase {
 describe('case sealing', () => {
   it('round-trips for the owning user and hides the solution', async () => {
     const token = await sealCase(KEY, fixture())
-    expect(token).not.toContain('s2')
+    // Long markers: a 2-char id like 's2' can appear in ciphertext by chance.
     expect(token).not.toContain('killerId')
+    expect(token).not.toContain('explanation')
+    expect(token).not.toContain(btoa('"killerId"').slice(0, 8))
     const opened = await openCase(KEY, token, 'user-a')
     expect(opened.ok && opened.data.solution.killerId).toBe('s2')
   })
