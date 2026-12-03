@@ -44,12 +44,22 @@ interface GeminiResponse {
  * thinking tokens count against Gemini's output limit, so extra headroom is
  * added on top.
  */
-export async function llm(opts: {
-  model: string
-  system: string
-  messages: ChatTurn[]
-  maxTokens: number
-}): Promise<string> {
+type LlmOpts = { model: string; system: string; messages: ChatTurn[]; maxTokens: number }
+
+export async function llm(opts: LlmOpts): Promise<string> {
+  // Flash-Lite occasionally emits malformed JSON (a dropped quote, ~1 in 6
+  // cases); a second attempt almost always parses.
+  const text = await llmOnce(opts)
+  try {
+    parseJsonObject(text)
+    return text
+  } catch {
+    console.warn(`[gemini] ${opts.model} returned invalid JSON; retrying`)
+    return llmOnce(opts)
+  }
+}
+
+async function llmOnce(opts: LlmOpts): Promise<string> {
   const key = process.env.GEMINI_API_KEY
   if (!key) throw new Error('GEMINI_API_KEY is not set.')
 
