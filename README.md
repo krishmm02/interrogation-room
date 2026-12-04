@@ -4,6 +4,15 @@ An AI noir detective game that runs entirely on free tiers, on a Cloudflare Work
 
 It's a single-player game, so one person can demo it in about 10 minutes.
 
+**Play it:** https://interrogation-room.krishmm02.workers.dev
+
+<p align="center">
+  <img src="docs/crime-scene.jpg" alt="Generated crime-scene photo: a wine glass and pocket watch by a rainy sleeper-train window" width="45%">
+  &nbsp;
+  <img src="docs/mugshot.jpg" alt="Generated suspect mugshot: a man in a dark suit in front of a height chart" width="45%">
+</p>
+<p align="center"><em>Generated in-game by FLUX on Workers AI: the crime scene and a suspect's mugshot from "Midnight on the Alpine Express".</em></p>
+
 ## The important path
 
 1. **Open a case**: choose a setting (ocean liner, Mars outpost, ski lodge…). One Gemini call writes the case as strict JSON. The server validates it, encrypts the private half and returns the public half.
