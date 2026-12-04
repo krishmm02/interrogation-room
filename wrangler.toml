@@ -3,6 +3,8 @@ name = "interrogation-room"
 main = "worker/index.ts"
 compatibility_date = "2025-09-01"
 compatibility_flags = ["nodejs_compat"]
+# Keep variables set in the Cloudflare dashboard when deploying from Git.
+keep_vars = true
 
 [assets]
 directory = "dist/client"
