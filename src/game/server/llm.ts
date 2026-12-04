@@ -21,6 +21,13 @@ export const MODELS = {
   },
 }
 
+/** Tried in order when the main models are busy. Override with GEMINI_FALLBACK_MODELS (comma-separated). */
+const FALLBACK_MODELS = () =>
+  (process.env.GEMINI_FALLBACK_MODELS || 'gemini-3.1-flash-lite,gemini-3.5-flash-lite,gemini-3.1-flash-lite-preview')
+    .split(',')
+    .map((m) => m.trim())
+    .filter(Boolean)
+
 export class GameError extends Error {}
 
 /** It's murder-mystery fiction: only block content Google rates as high risk. */
@@ -75,6 +82,7 @@ async function llmOnce(opts: LlmOpts): Promise<string> {
       maxOutputTokens: opts.maxTokens + 8000,
     },
   })
+  const overloaded = (r: Response) => r.status === 503 || r.status === 500
   const call = (model: string) =>
     fetch(`https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`, {
       method: 'POST',
@@ -87,18 +95,16 @@ async function llmOnce(opts: LlmOpts): Promise<string> {
       return new Response(null, { status: 503 })
     })
 
-  // Free-tier models are often briefly overloaded (503). Retry once, then fall
-  // back to the lighter model, which has more spare capacity.
-  const overloaded = (r: Response) => r.status === 503 || r.status === 500
-  let res = await call(opts.model)
-  if (overloaded(res)) {
-    await new Promise((r) => setTimeout(r, 1500))
-    res = await call(opts.model)
-  }
-  const fallback = MODELS.actor
-  if ((overloaded(res) || res.status === 429) && fallback !== opts.model) {
-    console.warn(`[gemini] ${opts.model} ${res.status}; falling back to ${fallback}`)
-    res = await call(fallback)
+  // Free-tier models are often briefly overloaded (503) or rate-limited (429),
+  // and each model has its own capacity. So try the requested model, then a
+  // chain of other Lite models, until one answers.
+  const chain = [...new Set([opts.model, MODELS.actor, ...FALLBACK_MODELS()])]
+  const busy = (r: Response) => overloaded(r) || r.status === 429
+  let res = await call(chain[0])
+  for (const model of chain.slice(1)) {
+    if (!busy(res)) break
+    console.warn(`[gemini] busy (${res.status}); trying ${model}`)
+    res = await call(model)
   }
 
   if (res.status === 429) {

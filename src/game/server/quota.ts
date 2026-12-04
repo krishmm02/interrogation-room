@@ -83,3 +83,21 @@ export async function spend(ip: string, meter: Meter): Promise<QuotaResult> {
   }
   return { ok: true }
 }
+
+/** Give back one unit (e.g. a new case the AI failed to write). Best effort. */
+export async function refund(ip: string, meter: Meter): Promise<void> {
+  const cfg = redisConfig()
+  if (!cfg) return
+  const day = new Date().toISOString().slice(0, 10)
+  const keys = [`ir:${day}:${meter}:${ip}`]
+  if (meter === 'cases') keys.push(`ir:${day}:cases:all`)
+  try {
+    await fetch(`${cfg.url}/pipeline`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cfg.token}`, 'Content-Type': 'application/json' },
+      body: JSON.stringify(keys.map((k) => ['DECR', k])),
+    })
+  } catch {
+    // Not worth failing the request over.
+  }
+}

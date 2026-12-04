@@ -35,7 +35,7 @@ import {
   suspectSystemPrompt,
 } from './prompts.js'
 import { openCase as openSealed, sealCase, signSpeech } from './seal.js'
-import { spend } from './quota.js'
+import { refund, spend } from './quota.js'
 
 export type ActionResult<T> = { success: true; data: T } | { success: false; error: string }
 type ActionHandler = (ctx: { ip: string; params: Record<string, unknown> }) => Promise<ActionResult<unknown>>
@@ -163,15 +163,22 @@ const openNewCase: ActionHandler = ({ ip, params }) =>
     if (!quota.ok) return fail(quota.error)
 
     const seed = crypto.randomUUID().slice(0, 8)
-    const text = await llm({
-      model: MODELS.author,
-      system: CASE_AUTHOR_SYSTEM,
-      messages: [{ role: 'user', content: caseAuthorUserPrompt(setting.prompt, seed) }],
-      // Headroom in case extended thinking is ever re-enabled upstream (it
-      // used ~3.6k tokens in testing and truncated the JSON at 4000).
-      maxTokens: 8000,
-    })
-    const n = normalizeCase(parseJsonObject<RawCase>(text))
+    let n: ReturnType<typeof normalizeCase>
+    try {
+      const text = await llm({
+        model: MODELS.author,
+        system: CASE_AUTHOR_SYSTEM,
+        messages: [{ role: 'user', content: caseAuthorUserPrompt(setting.prompt, seed) }],
+        // Headroom in case extended thinking is ever re-enabled upstream (it
+        // used ~3.6k tokens in testing and truncated the JSON at 4000).
+        maxTokens: 8000,
+      })
+      n = normalizeCase(parseJsonObject<RawCase>(text))
+    } catch (err) {
+      // The player shouldn't lose one of their daily cases to a busy AI.
+      await refund(ip, 'cases')
+      throw err
+    }
 
     const caseId = crypto.randomUUID()
     const publicPart: Omit<PublicCase, 'briefingSig'> = { caseId, setting: setting.label, ...n.pub }
